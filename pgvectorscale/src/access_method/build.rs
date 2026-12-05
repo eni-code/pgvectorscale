@@ -3,12 +3,12 @@ use std::time::Instant;
 
 use pg_sys::{FunctionCall0Coll, InvalidOid};
 use pgrx::ffi::c_char;
-use std::ffi::c_int;
 use pgrx::pg_sys::{
     index_getprocinfo, pgstat_progress_incr_param, pgstat_progress_update_param, AsPgCStr,
     ConditionVariable, Oid, PROGRESS_CREATEIDX_TUPLES_DONE, PROGRESS_CREATEIDX_TUPLES_TOTAL,
 };
 use pgrx::*;
+use std::ffi::c_int;
 
 use crate::access_method::distance::DistanceType;
 use crate::access_method::graph::neighbor_store::GraphNeighborStore;
@@ -252,7 +252,9 @@ fn get_meta_page(
     index_relation: &PgRelation,
     opt: PgBox<TSVIndexOptions>,
 ) -> MetaPage {
-    let dimensions = index_relation.tuple_desc().get(0).unwrap().atttypmod;
+    let typmod = index_relation.tuple_desc().get(0).unwrap().atttypmod;
+    let dimensions = crate::access_method::vector_type::dimension_from_typmod(typmod)
+        .unwrap_or_else(|message| error!("{}", message));
 
     let distance_type = unsafe {
         let fmgr_info = index_getprocinfo(indexrel, 1, DISKANN_DISTANCE_TYPE_PROC);
@@ -267,16 +269,7 @@ fn get_meta_page(
         error!("Inner product distance type is not supported with plain storage");
     }
 
-    let meta_page =
-        unsafe { MetaPage::create(index_relation, dimensions as _, distance_type, opt) };
-
-    if meta_page.get_num_dimensions_to_index() == 0 {
-        error!("No dimensions to index");
-    }
-
-    if meta_page.get_num_dimensions_to_index() > MAX_DIMENSION {
-        error!("Too many dimensions to index (max is {})", MAX_DIMENSION);
-    }
+    let meta_page = unsafe { MetaPage::create(index_relation, dimensions, distance_type, opt) };
 
     if meta_page.get_num_dimensions_to_index() > MAX_DIMENSION_NO_SBQ
         && meta_page.get_storage_type() == StorageType::Plain
@@ -448,10 +441,7 @@ pub extern "C-unwind" fn ambuild(
                 .ntuples
                 .load(Ordering::Relaxed);
             // Show final count on the leader row once workers are done.
-            pgstat_progress_update_param(
-                PROGRESS_CREATEIDX_TUPLES_DONE as c_int,
-                ntuples as i64,
-            );
+            pgstat_progress_update_param(PROGRESS_CREATEIDX_TUPLES_DONE as c_int, ntuples as i64);
             parallel::cleanup_parallel_context(pcxt, snapshot);
             ntuples
         }

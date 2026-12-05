@@ -3,12 +3,12 @@ use std::time::Instant;
 
 use pg_sys::{FunctionCall0Coll, InvalidOid};
 use pgrx::ffi::c_char;
-use std::ffi::c_int;
 use pgrx::pg_sys::{
     index_getprocinfo, pgstat_progress_incr_param, pgstat_progress_update_param, AsPgCStr,
     ConditionVariable, Oid, PROGRESS_CREATEIDX_TUPLES_DONE, PROGRESS_CREATEIDX_TUPLES_TOTAL,
 };
 use pgrx::*;
+use std::ffi::c_int;
 
 use crate::access_method::distance::DistanceType;
 use crate::access_method::graph::neighbor_store::GraphNeighborStore;
@@ -441,10 +441,7 @@ pub extern "C-unwind" fn ambuild(
                 .ntuples
                 .load(Ordering::Relaxed);
             // Show final count on the leader row once workers are done.
-            pgstat_progress_update_param(
-                PROGRESS_CREATEIDX_TUPLES_DONE as c_int,
-                ntuples as i64,
-            );
+            pgstat_progress_update_param(PROGRESS_CREATEIDX_TUPLES_DONE as c_int, ntuples as i64);
             parallel::cleanup_parallel_context(pcxt, snapshot);
             ntuples
         }
